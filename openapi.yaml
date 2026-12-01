@@ -1,0 +1,451 @@
+openapi: 3.1.0
+info:
+  title: Serpent API
+  description: >-
+    Serpent API returns live SERP data from Google, Bing, Yahoo, DuckDuckGo and
+    Brave as structured JSON, plus AI-citation tracking (AI Rank) across Claude,
+    ChatGPT, Gemini and Perplexity. This spec covers the core search and AI
+    endpoints; some endpoints (Maps, Amazon, eBay, LinkedIn, YouTube, Reddit, X,
+    TikTok, Instagram, async jobs) are documented at https://apiserpent.com/docs.
+  version: "1.0.0"
+  contact:
+    name: Serpent API
+    url: https://apiserpent.com
+  license:
+    name: Proprietary
+    url: https://apiserpent.com
+servers:
+  - url: https://apiserpent.com
+    description: Production
+security:
+  - ApiKeyHeader: []
+components:
+  securitySchemes:
+    ApiKeyHeader:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: >-
+        Recommended authentication. Send your key in the X-API-Key header, e.g.
+        "X-API-Key: sk_live_your_api_key_here". A query parameter api_key is also
+        accepted but discouraged; responses to those requests carry an
+        X-API-Key-Warning header.
+  parameters:
+    Query:
+      name: q
+      in: query
+      required: true
+      schema: { type: string }
+      description: Search query.
+    Engine:
+      name: engine
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: [google, bing, yahoo, ddg, brave]
+        default: google
+      description: Search engine to use.
+    Num:
+      name: num
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100 }
+      description: Maximum number of results (a ceiling, not a guaranteed count).
+    Pages:
+      name: pages
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 10, default: 1 }
+      description: Number of SERP pages to fetch. Do not combine with num.
+    Country:
+      name: country
+      in: query
+      required: false
+      schema: { type: string, default: us }
+      description: Two-letter country code.
+    Language:
+      name: language
+      in: query
+      required: false
+      schema: { type: string }
+      description: Two-letter ISO language code (e.g. en).
+    Freshness:
+      name: freshness
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: ["h", "1h", "d", "1d", "7d", "w", "m", "1m", "y", "1y"]
+      description: Restrict results to a recency window.
+    Safe:
+      name: safe
+      in: query
+      required: false
+      schema: { type: string, enum: [off, moderate, strict] }
+      description: SafeSearch level.
+    Format:
+      name: format
+      in: query
+      required: false
+      schema: { type: string, enum: [full, simple], default: full }
+      description: Response verbosity.
+  schemas:
+    OrganicResult:
+      type: object
+      properties:
+        position: { type: integer }
+        title: { type: string }
+        url: { type: string, format: uri }
+        snippet: { type: string }
+        displayedUrl: { type: string }
+    Meta:
+      type: object
+      properties:
+        totalOrganic: { type: integer }
+        elapsed: { type: number }
+        timestamp: { type: string }
+    SearchResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        query: { type: string }
+        engine: { type: string }
+        country: { type: string }
+        results:
+          type: object
+          properties:
+            organic:
+              type: array
+              items: { $ref: "#/components/schemas/OrganicResult" }
+            ads:
+              type: object
+              properties:
+                top: { type: array, items: { type: object } }
+                bottom: { type: array, items: { type: object } }
+                totalCount: { type: integer }
+            peopleAlsoAsk: { type: array, items: { type: object } }
+            relatedSearches: { type: array, items: { type: object } }
+            featuredSnippet: { type: [object, "null"] }
+            aiOverview: { type: [object, "null"] }
+            knowledgePanel: { type: [object, "null"] }
+            localPack: { type: [array, "null"] }
+            richSnippets: { type: array, items: { type: object } }
+            videos: { type: array, items: { type: object } }
+            shopping: { type: array, items: { type: object } }
+        meta: { $ref: "#/components/schemas/Meta" }
+    ErrorResponse:
+      type: object
+      properties:
+        success: { type: boolean, const: false }
+        error: { type: string }
+paths:
+  /api/search/quick:
+    get:
+      operationId: quickSearch
+      summary: Standard organic search (flat billing per call)
+      description: Organic-only search with flat per-call billing. Does not support uule.
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - $ref: "#/components/parameters/Num"
+        - $ref: "#/components/parameters/Pages"
+        - $ref: "#/components/parameters/Engine"
+        - $ref: "#/components/parameters/Country"
+        - name: location
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+          description: Geographic location. Requires country. Billed at 2x.
+        - $ref: "#/components/parameters/Freshness"
+        - $ref: "#/components/parameters/Safe"
+        - $ref: "#/components/parameters/Language"
+        - $ref: "#/components/parameters/Format"
+        - name: include_video_stats
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+          description: Adds views, publishedTime, duration and publisher to video blocks.
+      responses:
+        "200":
+          description: Search results
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResponse" }
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+  /api/search:
+    get:
+      operationId: pageSearch
+      summary: Per-page search with rich SERP features (billed per page)
+      description: >-
+        Full SERP search billed one charge per requested page. Supports AI
+        Overview capture (include_aio) and Google AI Mode (include_ai_mode).
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, maxLength: 2048 }
+          description: Search query (max 2,048 characters).
+        - name: num
+          in: query
+          required: false
+          schema: { type: integer, minimum: 10, maximum: 100, default: 10 }
+          description: Rounded up to the nearest 10. Do not combine with pages.
+        - $ref: "#/components/parameters/Pages"
+        - $ref: "#/components/parameters/Engine"
+        - $ref: "#/components/parameters/Country"
+        - name: location
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+          description: Requires country. Billed at 2x per page. Cannot combine with include_ai_mode.
+        - $ref: "#/components/parameters/Format"
+        - $ref: "#/components/parameters/Freshness"
+        - $ref: "#/components/parameters/Safe"
+        - $ref: "#/components/parameters/Language"
+        - name: include_aio
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: Capture AI Overview. Applies to google, yahoo, brave; always null on bing and ddg.
+        - name: include_ai_mode
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: Capture Google AI Mode. Paid plans only.
+        - name: include_video_stats
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+        - name: pixel_position
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: Supported on google, yahoo, bing, ddg (desktop, US). Not on brave.
+      responses:
+        "200":
+          description: Search results
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResponse" }
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+  /api/news:
+    get:
+      operationId: newsSearch
+      summary: News search
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - name: num
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50 }
+        - name: pages
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 5, default: 1 }
+        - $ref: "#/components/parameters/Engine"
+        - $ref: "#/components/parameters/Country"
+        - $ref: "#/components/parameters/Freshness"
+        - $ref: "#/components/parameters/Language"
+        - name: sort
+          in: query
+          required: false
+          schema: { type: string, enum: [relevance, date] }
+          description: Yahoo and Bing only.
+        - $ref: "#/components/parameters/Safe"
+        - $ref: "#/components/parameters/Format"
+      responses:
+        "200":
+          description: News results
+          content:
+            application/json: { schema: { type: object } }
+  /api/images:
+    get:
+      operationId: imageSearch
+      summary: Image search
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - name: num
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100 }
+        - $ref: "#/components/parameters/Engine"
+        - $ref: "#/components/parameters/Country"
+        - name: size
+          in: query
+          required: false
+          schema: { type: string, enum: [small, medium, large, wallpaper] }
+        - name: type
+          in: query
+          required: false
+          schema: { type: string, enum: [photo, clipart, lineart, animated, face] }
+        - name: color
+          in: query
+          required: false
+          schema: { type: string }
+        - name: aspect
+          in: query
+          required: false
+          schema: { type: string, enum: [square, wide, tall] }
+        - name: license
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [cc, public, share, sharecommercial, modify, modifycommercial, any]
+        - $ref: "#/components/parameters/Language"
+        - $ref: "#/components/parameters/Format"
+      responses:
+        "200":
+          description: Image results
+          content:
+            application/json: { schema: { type: object } }
+  /api/videos:
+    get:
+      operationId: videoSearch
+      summary: Video search
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - name: num
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100 }
+        - name: engine
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [google, ddg, yahoo, bing, brave]
+            default: ddg
+        - $ref: "#/components/parameters/Country"
+        - name: duration
+          in: query
+          required: false
+          schema: { type: string, enum: [short, medium, long] }
+        - $ref: "#/components/parameters/Freshness"
+        - $ref: "#/components/parameters/Safe"
+        - $ref: "#/components/parameters/Format"
+      responses:
+        "200":
+          description: Video results
+          content:
+            application/json: { schema: { type: object } }
+  /api/shopping:
+    get:
+      operationId: shoppingSearch
+      summary: Shopping / product search
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - name: engine
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [google, yahoo, ddg, brave]
+            default: google
+        - $ref: "#/components/parameters/Country"
+        - name: num
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - $ref: "#/components/parameters/Language"
+        - $ref: "#/components/parameters/Format"
+      responses:
+        "200":
+          description: Shopping results
+          content:
+            application/json: { schema: { type: object } }
+  /api/ai/rank:
+    get:
+      operationId: aiRank
+      summary: AI Rank across all engines
+      description: Track whether a domain is cited by Claude, ChatGPT, Gemini and Perplexity for a keyword.
+      parameters:
+        - name: keyword
+          in: query
+          required: true
+          schema: { type: string }
+          description: "Keyword to test. Alias: q."
+        - name: domain
+          in: query
+          required: false
+          schema: { type: string }
+          description: Domain to track (e.g. example.com).
+        - name: engines
+          in: query
+          required: false
+          schema: { type: string }
+          description: Comma-separated list of claude, chatgpt, gemini, perplexity. Alias llm. Default all four.
+        - name: prompt_type
+          in: query
+          required: false
+          schema: { type: string, enum: [standard, deep, brand], default: standard }
+        - $ref: "#/components/parameters/Country"
+        - $ref: "#/components/parameters/Language"
+      responses:
+        "200":
+          description: AI Rank results
+          content:
+            application/json: { schema: { type: object } }
+  /api/ai/rank/{engine}:
+    get:
+      operationId: aiRankSingle
+      summary: AI Rank for a single engine
+      parameters:
+        - name: engine
+          in: path
+          required: true
+          schema: { type: string, enum: [claude, chatgpt, gemini, perplexity] }
+        - name: keyword
+          in: query
+          required: true
+          schema: { type: string }
+          description: Alias q.
+        - name: domain
+          in: query
+          required: false
+          schema: { type: string }
+        - name: prompt_type
+          in: query
+          required: false
+          schema: { type: string, enum: [standard, deep, brand], default: standard }
+        - $ref: "#/components/parameters/Country"
+        - $ref: "#/components/parameters/Language"
+      responses:
+        "200":
+          description: AI Rank results for one engine
+          content:
+            application/json: { schema: { type: object } }
+  /api/ai/brand-mentions:
+    get:
+      operationId: brandMentions
+      summary: Brand mention check across AI engines
+      parameters:
+        - name: url
+          in: query
+          required: false
+          schema: { type: string }
+          description: Full URL or bare domain. Send url or domain; url wins if both are sent.
+        - name: domain
+          in: query
+          required: false
+          schema: { type: string }
+          description: Alias for url.
+        - $ref: "#/components/parameters/Country"
+        - $ref: "#/components/parameters/Language"
+        - name: max_queries
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 5, default: 5 }
+      responses:
+        "200":
+          description: Brand mention results
+          content:
+            application/json: { schema: { type: object } }
